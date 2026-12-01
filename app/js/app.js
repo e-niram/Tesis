@@ -27,6 +27,7 @@ const DOM = {
   dashboard:        $('dashboard'),
   tableSection:     $('table-section'),
   lastUpdated:      $('last-updated'),
+  dataThrough:      $('data-through'),
   footerUpdated:    $('footer-updated'),
   daySlider:        $('day-slider'),
   dayLabel:         $('day-label'),
@@ -76,6 +77,26 @@ function dateAtDay(station) {
   const fc = forecastForStation(station);
   if (!fc.length) return '—';
   return fc[Math.min(state.dayIndex, fc.length - 1)].date;
+}
+
+const STALE_AFTER_DAYS = 3;
+
+/** Header/footer timestamps: pipeline run date + last day with real measurements. */
+function renderTimestamps() {
+  const updated = state.data.last_updated || '';
+  const through = state.data.data_through || '';
+  DOM.lastUpdated.textContent = updated ? formatDateLong(updated) : '—';
+  if (DOM.footerUpdated) DOM.footerUpdated.textContent = updated ? `${I18n.t('footer.updated')} ${updated}` : '';
+  if (!DOM.dataThrough) return;
+
+  DOM.dataThrough.textContent = through ? formatDateLong(through) : '—';
+  const lagDays = updated && through
+    ? (new Date(updated + 'T00:00:00') - new Date(through + 'T00:00:00')) / 86400000
+    : 0;
+  const stale = lagDays > STALE_AFTER_DAYS;
+  DOM.dataThrough.classList.toggle('meta-value--stale', stale);
+  if (stale) DOM.dataThrough.title = I18n.t('header.datathrough.stale');
+  else DOM.dataThrough.removeAttribute('title');
 }
 
 function formatDateLong(iso) {
@@ -203,9 +224,7 @@ async function bootstrap() {
   }
 
   // Update timestamps
-  const updated = state.data.last_updated || '';
-  DOM.lastUpdated.textContent   = updated ? formatDateLong(updated) : '—';
-  if (DOM.footerUpdated) DOM.footerUpdated.textContent = updated ? `${I18n.t('footer.updated')} ${updated}` : '';
+  renderTimestamps();
 
   // Init map
   const map = NoiseMap.initMap(station => showStationDetail(station));
@@ -257,9 +276,7 @@ async function bootstrap() {
   // Re-render dynamic content on language change
   document.addEventListener('langchange', () => {
     if (!state.data) return;
-    const updated = state.data.last_updated || '';
-    DOM.lastUpdated.textContent   = updated ? formatDateLong(updated) : '—';
-    if (DOM.footerUpdated) DOM.footerUpdated.textContent = updated ? `${I18n.t('footer.updated')} ${updated}` : '';
+    renderTimestamps();
     refreshMap();
     renderTable();
     if (state.selectedStation) {
