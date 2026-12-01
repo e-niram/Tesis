@@ -3,7 +3,8 @@ name: Actualización diaria de predicciones
 on:
   schedule:
     # 08:00 UTC = 09:00 hora de Madrid (invierno) / 10:00 (verano, CEST)
-    # El API de Madrid publica los datos del día anterior antes de las 8h UTC.
+    # El portal publica con retraso variable (a veces varios días de golpe);
+    # 04_fetch_api.py ingiere todas las fechas nuevas o que falten.
     - cron: '0 8 * * *'
   workflow_dispatch:   # permite lanzarlo manualmente desde GitHub
 
@@ -29,20 +30,30 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
 
-      - name: Obtener datos del día anterior (API Madrid)
-        run: python src/pipeline/04_fetch_api.py
-        # Si no hay datos para la fecha, el script sale con código 0 y no modifica nada.
+      - name: Obtener datos nuevos (portal de datos abiertos de Madrid)
+        id: fetch
+        run: |
+          python src/pipeline/04_fetch_api.py
+          # Falla (exit 1) si el portal bloquea la descarga o devuelve algo que no es CSV:
+          # así la Action se pone en rojo en lugar de publicar datos obsoletos.
+          if git diff --quiet -- data/final/; then
+            echo "new_data=false" >> "$GITHUB_OUTPUT"
+            echo "Sin datos nuevos en el portal; no se regeneran las predicciones."
+          else
+            echo "new_data=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Actualizar predicciones (14 días)
+        if: steps.fetch.outputs.new_data == 'true'
         run: python src/pipeline/05_update_predictions.py
 
       - name: Confirmar y publicar cambios
+        if: steps.fetch.outputs.new_data == 'true'
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add app/data/predictions.json \
                   data/final/daytime_final.csv \
                   data/final/nighttime_final.csv
-          git diff --cached --quiet && echo "Sin cambios nuevos." || \
-            git commit -m "chore: actualización diaria $(date -u +%Y-%m-%d)"
+          git commit -m "chore: actualización diaria $(date -u +%Y-%m-%d)"
           git push
