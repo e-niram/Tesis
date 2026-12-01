@@ -13,9 +13,9 @@ data.  Called monthly by GitHub Actions as a quality check.
 import warnings
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
+
+from _series import fill_gaps, load_daily
 
 REPO_ROOT  = Path(__file__).resolve().parents[2]
 FINAL_DIR  = REPO_ROOT / "data" / "final"
@@ -30,15 +30,14 @@ MIN_OBS   = 14
 
 
 def validate_period(period: str) -> None:
-    df = pd.read_csv(FINAL_CSVS[period], sep=";", index_col=0)
-    df.columns = df.columns.astype(str)
+    df = load_daily(FINAL_CSVS[period])
 
     print(f"\n── {period} ({len(df)} observations) ──")
     print(f"  {'Station':<8} {'n_obs':>6} {'model':<12} {'AIC':>10}")
     print("  " + "-" * 40)
 
     for col in df.columns:
-        series = df[col].dropna().to_numpy(dtype=float)
+        series = fill_gaps(df[col]).to_numpy(dtype=float)
         n = len(series)
         if n < MIN_OBS:
             print(f"  {col:<8} {n:>6} {'level-only':<12} {'—':>10}  ⚠ sparse")
@@ -47,7 +46,7 @@ def validate_period(period: str) -> None:
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                fit = ExponentialSmoothing(series, **ES_KWARGS).fit(optimized=True, disp=False)
+                fit = ExponentialSmoothing(series, **ES_KWARGS).fit(optimized=True)
             print(f"  {col:<8} {n:>6} {'HW-additive':<12} {fit.aic:>10.1f}")
         except Exception as exc:
             print(f"  {col:<8} {n:>6} {'FAILED':<12} {'—':>10}  ✗ {exc}")

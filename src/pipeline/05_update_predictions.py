@@ -13,7 +13,8 @@ Output
 ------
 app/data/predictions.json
   {
-    "last_updated": "YYYY-MM-DD",
+    "last_updated": "YYYY-MM-DD",      # date the pipeline ran
+    "data_through": "YYYY-MM-DD",      # last day with real measurements
     "forecast_horizon_days": 14,
     "stations": [
       {
@@ -38,6 +39,8 @@ import json
 import numpy as np
 import pandas as pd
 from statsmodels.tsa.holtwinters import ExponentialSmoothing
+
+from _series import fill_gaps, load_daily
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 REPO_ROOT    = Path(__file__).resolve().parents[2]
@@ -131,13 +134,14 @@ COORDINATES = {
 
 # ── Per-station forecasting ────────────────────────────────────────────────────
 
-def forecast_station(series: np.ndarray, last_date: date) -> list[dict]:
+def forecast_station(series: pd.Series, last_date: date) -> list[dict]:
     """
-    Fit Holt-Winters Additive on this station's history and return a 14-day
-    forecast as a list of {"date", "laeq"} dicts.
+    Fit Holt-Winters Additive on this station's daily history and return a
+    14-day forecast as a list of {"date", "laeq"} dicts.
+    Missing days are filled (not dropped) so the weekly cycle stays aligned.
     Falls back to level-only ES if there are too few observations.
     """
-    clean = series[~np.isnan(series)]
+    clean = fill_gaps(series).to_numpy(dtype=float)
     kwargs = ES_KWARGS if len(clean) >= MIN_OBS else dict(
         trend=None, damped_trend=False, seasonal=None, seasonal_periods=None
     )
@@ -175,9 +179,7 @@ def build_predictions_json() -> dict:
     # Load per-station time series for both periods
     series_store: dict[str, tuple[pd.DataFrame, date]] = {}
     for period in ("daytime", "nighttime"):
-        df = pd.read_csv(FINAL_CSVS[period], sep=";", index_col=0)
-        df.index = pd.to_datetime(df.index)
-        df.columns = df.columns.astype(str)
+        df = load_daily(FINAL_CSVS[period])
         last_date = df.index[-1].date()
         series_store[period] = (df, last_date)
 
@@ -199,7 +201,7 @@ def build_predictions_json() -> dict:
         for period, key in [("daytime", "daytime_forecast"), ("nighttime", "nighttime_forecast")]:
             df, last_date = series_store[period]
             col = str(sid)
-            series = df[col].to_numpy(dtype=float) if col in df.columns else np.array([])
+            series = df[col] if col in df.columns else pd.Series(dtype=float)
 
             print(f"  {name:<30} {period}…")
             row[key] = forecast_station(series, last_date)
@@ -208,6 +210,7 @@ def build_predictions_json() -> dict:
 
     return {
         "last_updated": str(today),
+        "data_through": str(min(last for _, last in series_store.values())),
         "forecast_horizon_days": LEAD,
         "stations": station_list,
     }
