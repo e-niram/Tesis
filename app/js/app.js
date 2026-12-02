@@ -90,8 +90,9 @@ function renderTimestamps() {
   if (!DOM.dataThrough) return;
 
   DOM.dataThrough.textContent = through ? formatDateLong(through) : '—';
-  const lagDays = updated && through
-    ? (new Date(updated + 'T00:00:00') - new Date(through + 'T00:00:00')) / 86400000
+  // Compare with today, not last_updated: both dates freeze when the feed stalls.
+  const lagDays = through
+    ? Math.floor((Date.now() - new Date(through + 'T00:00:00').getTime()) / 86400000)
     : 0;
   const stale = lagDays > STALE_AFTER_DAYS;
   DOM.dataThrough.classList.toggle('meta-value--stale', stale);
